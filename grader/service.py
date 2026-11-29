@@ -59,6 +59,7 @@ class Service:
         self._evals: dict[int, Evaluation] = {}
         self._lock = threading.Lock()
         self._jobs: dict[int, dict] = {}  # sugerencia IA en lote, por evaluación
+        self._bonos: dict[int, dict] = {}  # bonos entregados por alumno (para los talleres)
 
     # ---------- catálogos ----------
     def students(self, refresh=False):
@@ -84,6 +85,26 @@ class Service:
         out.sort(key=lambda a: (a["type"], a["name"].lower()))
         return out
 
+    def bonos_of(self, user_id, refresh=False) -> dict | None:
+        """Cuántos bonos entregó el alumno (formativos: indican asistencia y esfuerzo). Solo informativo."""
+        if user_id in self._bonos and not refresh:
+            return self._bonos[user_id]
+        if refresh or getattr(self, "_bono_list", None) is None:
+            self._bono_list = [a for a in self.assessments() if a["type"] == "bono"]
+        bonos = self._bono_list
+        if not bonos:
+            return None
+        try:
+            subs = self.client.get_all(f"{self.client.c}/students/submissions", {
+                "student_ids[]": [user_id], "assignment_ids[]": [b["id"] for b in bonos]})
+        except Exception:
+            return None
+        done = {s["assignment_id"] for s in subs if s.get("submitted_at")}
+        out = {"done": len([b for b in bonos if b["id"] in done]), "total": len(bonos),
+               "missing": [b["name"] for b in bonos if b["id"] not in done]}
+        self._bonos[user_id] = out
+        return out
+
     @staticmethod
     def groups():
         return roster.groups(roster.read_excel())
@@ -92,6 +113,8 @@ class Service:
     def load(self, assignment_id, type_key=None, refresh=False) -> Evaluation:
         if refresh:
             self.students(refresh=True)
+            self._bonos.clear()
+            self._bono_list = None
         with self._lock:
             ev = self._evals.get(assignment_id)
             if ev and not refresh and (type_key is None or ev.atype.key == type_key):
@@ -266,6 +289,7 @@ class Service:
             "base_points": ev.atype.base_points(ev.questions, data),
             "base_missing": self.base_missing(ev, data),
             "base_value": self.base_value(ev),
+            "bonos": self.bonos_of(user_id) if ev.atype.key == "taller" else None,
             "base_can_add": bool(self.base_missing(ev, data) and self.base_code_q(ev, user_id)),
             "code": self.code_of(ev, user_id),
             "code_source": (self.items_for(ev, user_id) or [None])[0].code_source

@@ -33,6 +33,7 @@ alumnos, su respuesta, su código R ejecutado y, si lo pides, una **primera opin
 - **Posibles errores en la pauta**: al cargar una evaluación se revisan las respuestas de todo el curso.
   Si muchos alumnos coinciden en un mismo valor distinto a la clave de Canvas, se avisa arriba de la
   lista y en la pregunta ("la clave podría estar mal"), con estadísticas por pregunta.
+- **Bonos entregados** (talleres): la ficha del alumno muestra "Entregó X de Y bonos" (y cuáles le faltan). Es solo informativo, para considerar el esfuerzo al corregir.
 - **Punto base** (la nota parte en 1: talleres de 6 puntos + 1 base = 7): si un alumno no tiene el punto base (no marcó la pregunta, o esa pregunta quedó con 0 puntos en Canvas), lo avisa y, por defecto, se lo asigna en la pregunta de código y agrega "*Punto base añadido" al comentario. Se puede desmarcar.
 - **Comentarios por pregunta** en talleres: cada comentario queda en su pregunta en Canvas, además del
   comentario general de la entrega.

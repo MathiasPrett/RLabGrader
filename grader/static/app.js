@@ -44,22 +44,37 @@ const curCode = () => (isEdited() ? S.edit : S.student?.code ?? "");
 const editBody = () => (isEdited() ? { code: S.edit } : {});
 function saveEdit() { if (isEdited()) LS.set(editKey(), S.edit); else { try { localStorage.removeItem(editKey()); } catch {} } }
 const PENCIL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.3 1.7a1.5 1.5 0 0 1 2.1 0l.9.9a1.5 1.5 0 0 1 0 2.1L5.5 13.5 2 14l.5-3.5z"/></svg>';
-function codeBar() {
+function codeBar(here = S.editing) {
   const ed = isEdited();
   return `<div class="codebar">
     <span class="notorig" ${ed ? "" : "hidden"}>⚠ No es el original</span>
     <button class="cb-btn" data-act="restore" title="Volver al código original del alumno" ${ed ? "" : "hidden"}>↺ Restablecer</button>
-    ${S.editing ? '<button class="cb-btn on" data-act="done" title="Terminar de editar">✓ Listo</button>'
+    ${here ? '<button class="cb-btn on" data-act="done" title="Terminar de editar y ejecutar R con el cambio">✓ Listo</button>'
       : `<button class="cb-btn icon" data-act="edit" title="Editar el código (solo en tu computador). Atajo: e">${PENCIL}</button>`}
   </div>`;
 }
-// Recuadro del código del alumno, editable en el mismo lugar
-function codeBox(numbered = false, emptyHtml = '<p class="bad nocode">(no entregó código)</p>') {
-  const code = curCode();
-  const body = S.editing
+// Recuadro del código del alumno, editable en el mismo lugar.
+// where: "full" (todo el código) o el índice de la pregunta del taller (solo su fragmento).
+function codeBox(numbered = false, emptyHtml = '<p class="bad nocode">(no entregó código)</p>', where = "full", ranges = null) {
+  const here = S.editing && S.editAt === where;
+  const code = here && S.span ? S.span.text : curCode();
+  const body = here
     ? `<textarea id="code-edit" spellcheck="false" rows="${Math.min(30, Math.max(6, code.split("\n").length + 1))}">${esc(code)}</textarea>`
-    : code.trim() ? codeBlock(code, null, numbered) : `<div class="nocode">${emptyHtml}</div>`;
-  return `<div class="codebox ${S.editing ? "editing" : ""} ${isEdited() ? "edited" : ""}">${codeBar()}${body}</div>`;
+    : code.trim() ? codeBlock(code, ranges, numbered) : `<div class="nocode">${emptyHtml}</div>`;
+  return `<div class="codebox ${here ? "editing" : ""} ${isEdited() ? "edited" : ""}" data-where="${where}">${codeBar(here)}${body}</div>`;
+}
+// Editar solo el fragmento de una pregunta: se reemplazan esas líneas dentro del código completo y
+// se corren las líneas de las demás preguntas, así todas siguen ubicadas.
+function spanInput(text) {
+  const sp = S.span, lines = text.split("\n"), len = lines.length, delta = len - sp.len;
+  sp.text = text;
+  S.edit = [...sp.prefix, ...lines, ...sp.suffix].join("\n");
+  const map = {};
+  for (const [n, rs] of Object.entries(sp.frags0)) {
+    map[n] = +n === sp.n ? [[sp.a, sp.a + len - 1]]
+      : rs.map(([x, y]) => (x > sp.b ? [x + delta, y + delta] : [x, y]));
+  }
+  S.localFrags = { code: S.edit, map };
 }
 function refreshBars() {  // al escribir: actualizar avisos sin redibujar (no perder el cursor)
   const ed = isEdited();
@@ -69,7 +84,10 @@ function refreshBars() {  // al escribir: actualizar avisos sin redibujar (no pe
 function wireEditor() {
   const ta = $("#code-edit");
   if (ta) {
-    ta.oninput = () => { S.edit = ta.value; S.frags = null; saveEdit(); refreshBars(); };
+    ta.oninput = () => {
+      if (S.span) spanInput(ta.value); else { S.edit = ta.value; S.localFrags = null; }
+      S.frags = null; saveEdit(); refreshBars();
+    };
     ta.onkeydown = (e) => {
       if (e.key === "Tab") { e.preventDefault(); ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end"); ta.oninput(); }
       if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); e.stopPropagation(); runR(); }
@@ -79,21 +97,38 @@ function wireEditor() {
   document.querySelectorAll("#student [data-act]").forEach((b) => (b.onclick = (e) => {
     e.stopPropagation(); e.preventDefault();
     const a = b.dataset.act;
-    if (a === "edit") openEditor();
+    if (a === "edit") { const w = b.closest(".codebox")?.dataset.where; openEditor(w == null || w === "full" ? "full" : +w); }
     else if (a === "done") stopEditing();
     else if (a === "restore") restoreCode();
   }));
 }
-function openEditor() {
+function openEditor(where = "full") {
   if (!S.student?.items.length) return;
-  S.editing = true;
+  S.span = null; S.editAt = "full";
+  const it = typeof where === "number" ? S.student.items[where] : null;
+  const f = it && fragmentOf(it);
+  if (f?.lines?.length) {  // taller: solo el fragmento de esta pregunta
+    const a = Math.min(...f.lines.map((r) => r[0])), b = Math.max(...f.lines.map((r) => r[1]));
+    const all = curCode().split("\n"), frags0 = {};
+    S.student.items.forEach((x) => { const g = fragmentOf(x); if (g?.lines?.length) frags0[x.n] = g.lines; });
+    S.span = { n: it.n, a, b, len: b - a + 1, prefix: all.slice(0, a - 1), suffix: all.slice(b),
+               text: all.slice(a - 1, b).join("\n"), frags0 };
+    S.editAt = where;
+    if (S.item !== where) { S.item = where; renderGrade(); renderAI(); }
+  }
+  S.editing = true; S.editStart = curCode();
   renderStudent();
   const ta = $("#code-edit"); ta?.focus(); ta?.setSelectionRange(0, 0); ta?.scrollIntoView({ block: "nearest" });
 }
-function stopEditing() { S.editing = false; renderStudent(); }
+function stopEditing() {
+  const changed = S.editStart != null && curCode() !== S.editStart;
+  S.editing = false; S.span = null; S.editStart = null;
+  renderStudent();
+  if (changed && isTaller()) runR();  // "¿y si…?": ver de inmediato si con el arreglo funciona el resto
+}
 function restoreCode() {
   if (isEdited() && !confirm("¿Descartar tus cambios y volver al código original del alumno?")) return;
-  S.edit = null; S.frags = null; S.rr = null; saveEdit();
+  S.edit = null; S.frags = null; S.localFrags = null; S.span = null; S.rr = null; saveEdit();
   renderStudent();
 }
 const isTaller = () => S.student?.items.length > 1 || S.info?.type === "taller";
@@ -296,7 +331,7 @@ async function pollBatch(aid, once = false) {
 async function select(i) {
   const s = S.students[i];
   if (!s) return;
-  S.cur = i; S.item = 0; S.ai = null; S.rr = null; S.edit = null; S.editing = false; S.frags = null; S.aiCode = null; renderList();
+  S.cur = i; S.item = 0; S.ai = null; S.rr = null; S.edit = null; S.editing = false; S.span = null; S.localFrags = null; S.frags = null; S.aiCode = null; renderList();
   $("#list .st.sel")?.scrollIntoView({ block: "nearest" });
   $("#grade-msg").textContent = ""; $("#comment").value = ""; $("#custom").value = "";
   if (!s.user_id || s.status === "sin_entrega") {
@@ -339,6 +374,8 @@ function fragmentOf(it) {
   const ai = S.aiCode === curCode() ? S.ai?.items?.find((x) => x.n === it.n) : null;
   const own = isEdited() ? S.frags?.[it.n] : { lines: it.fragment_lines, source: it.fragment_source };
   if (own?.source === "comentarios") return { lines: own.lines, src: "según los títulos del alumno" };
+  const loc = isEdited() && S.localFrags?.code === curCode() ? S.localFrags.map[it.n] : null;
+  if (loc?.length) return { lines: loc, src: "ubicado antes de tu edición" };
   if (ai?.lineas?.length) return { lines: ai.lineas, src: "ubicado por la IA (verifica)" };
   return null;
 }
@@ -350,6 +387,7 @@ function renderStudent() {
       <h3>${esc(s.name)}</h3><a class="small" href="${st.speedgrader}" target="_blank" rel="noopener">abrir en SpeedGrader ↗</a></div>
     <div class="grade muted">Nota actual en Canvas: <b>${st.score != null ? fmt(st.score) : "—"}</b> / ${st.points_possible} · ${st.status}${st.late ? ' · <span class="bad">atrasado</span>' : ""}</div>
     ${s.warnings.map((w) => `<div class="note warn small">⚠ ${esc(w)}</div>`).join("")}
+    ${st.bonos ? `<div class="note bonos small" title="${st.bonos.missing.length ? "No entregó: " + esc(st.bonos.missing.join(", ")) : "Entregó todos los bonos"}">📚 Entregó <b>${st.bonos.done} de ${st.bonos.total}</b> bonos${st.bonos.missing.length && st.bonos.missing.length <= 4 ? ` <span class="muted">(le faltan: ${esc(st.bonos.missing.join(", "))})</span>` : ""} <span class="muted">· solo informativo</span></div>` : ""}
     ${st.base_missing ? `<div class="note warn small">⚠ <b>No marcó el punto base</b>: ${st.base_can_add ? "Por defecto se le asigna en la pregunta de código (casilla en «Tu corrección»)." : "Canvas no le dio ese punto y la entrega no tiene pregunta de código donde asignarlo."}</div>` : ""}
     ${st.comments.map((c) => `<div class="note msg small"><b>${esc(c.author)}</b>: ${esc(c.text)}</div>`).join("")}
     <details class="ctx"><summary class="small">Contexto${st.files.length ? " · BD: " + st.files.map(esc).join(", ") : ""}</summary><pre>${esc(st.context)}</pre></details></div>`;
@@ -365,7 +403,7 @@ function renderStudent() {
     const noCode = S.info.pauta_extra ? '<p class="muted">(no entregó código — ver excepción de esta evaluación)</p>' : '<p class="bad">(no entregó código)</p>';
     const srcTag = st.code_source === "buzón" ? '<div class="small buzon">📥 Código recibido en el buzón aparte (solo local, no está en Canvas)</div>' : "";
     if (!taller) codeHtml = srcTag + codeBox(false, noCode);
-    else if (frag) codeHtml = `<div class="small muted">Código de esta pregunta — ${frag.src}${isEdited() ? " · versión editada" : ""}</div>${codeBlock(curCode(), frag.lines)}`;
+    else if (frag) codeHtml = `<div class="small muted">Código de esta pregunta — ${frag.src}${isEdited() ? " · versión editada" : ""}</div>${codeBox(false, noCode, k, frag.lines)}`;
     else if (isEdited()) codeHtml = `<div class="small warn">Código editado: ejecuta R o pide la IA para ubicar esta pregunta, o revisa el código completo.</div>`;
     else codeHtml = `<div class="small warn">No se identificó el código de esta pregunta (pide la sugerencia IA o revisa el código completo).</div>`;
     return `<div class="card item ${taller && k === S.item ? "active" : ""}" data-k="${k}">
@@ -379,7 +417,7 @@ function renderStudent() {
     </div>`;
   }).join("");
 
-  const full = taller ? `<details class="card fullcode" ${S.editing || isEdited() || st.items.some((it) => !fragmentOf(it)) ? "open" : ""}>
+  const full = taller ? `<details class="card fullcode" ${(S.editing && S.editAt === "full") || isEdited() || st.items.some((it) => !fragmentOf(it)) ? "open" : ""}>
       <summary><b>Código completo</b> <span class="small muted">(${st.code.split("\n").length} líneas)</span></summary>
       ${codeBox(true)}</details>` : "";
   $("#student").innerHTML = head + (items || '<div class="card muted">Sin preguntas respondidas.</div>') + full + renderRun();
@@ -640,7 +678,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "j") next(1);
   else if (e.key === "k") next(-1);
   else if (e.key === "r") runR();
-  else if (e.key === "e") { e.preventDefault(); openEditor(); }
+  else if (e.key === "e") { e.preventDefault(); openEditor(isTaller() && S.student?.items[S.item] && fragmentOf(S.student.items[S.item]) ? S.item : "full"); }
   else if (e.key === "i") askAI();
   else if (e.key === "c") buildComment();
 });

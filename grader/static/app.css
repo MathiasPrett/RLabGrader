@@ -119,6 +119,7 @@ h3 { margin: 0 0 10px; font-size: 15px; font-weight: 700; letter-spacing: -.01em
 .note { padding: 6px 10px; border-radius: 6px; margin-top: 8px; }
 .note.warn { background: var(--warn-bg); }
 .note.msg { background: var(--paper); }
+.note.bonos { background: #EEF4FF; border: 1px solid #C9D8F5; }
 details > summary { cursor: pointer; color: var(--ink-2); }
 details > summary:hover { color: var(--ink); }
 details.ctx summary { margin-top: 10px; }
