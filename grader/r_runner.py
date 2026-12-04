@@ -338,8 +338,39 @@ def _env(home) -> dict:
     return env
 
 
+def _version_key(p: Path):
+    """Ordena carpetas 'R-4.4.2' por versión numérica (4.10 > 4.9)."""
+    rdir = next((a for a in p.parents if a.name.startswith("R-")), p)
+    return [int(n) for n in re.findall(r"\d+", rdir.name)]
+
+
+def _find_rscript_fallback() -> str | None:
+    """Busca Rscript en los lugares de instalación habituales cuando no está en el PATH."""
+    cands: list[Path] = []
+    if os.environ.get("R_HOME"):
+        home = Path(os.environ["R_HOME"])
+        cands += [home / "bin" / "Rscript.exe", home / "bin" / "Rscript"]
+    if sys.platform == "win32":
+        roots = [os.environ.get(v) for v in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)")]
+        roots.append(str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs"))
+        found = []
+        for root in dict.fromkeys(r for r in roots if r):  # sin duplicados, en orden
+            base = Path(root) / "R"
+            for sub in ("bin", str(Path("bin") / "x64")):
+                found += base.glob(f"R-*/{sub}/Rscript.exe")
+        # Versión más nueva primero; en la misma versión, bin\ antes que bin\x64
+        cands += sorted(found, key=lambda p: (_version_key(p), p.parent.name != "x64"), reverse=True)
+    else:
+        cands += [Path(p) for p in ("/usr/local/bin/Rscript", "/opt/homebrew/bin/Rscript", "/usr/bin/Rscript",
+                                    "/Library/Frameworks/R.framework/Resources/bin/Rscript")]
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    return None
+
+
 def _rscript() -> str:
-    exe = shutil.which("Rscript")
+    exe = shutil.which("Rscript") or _find_rscript_fallback()
     if not exe:
         raise RuntimeError("No se encontró Rscript. Instala R (ver README) y reinicia la app.")
     return exe

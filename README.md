@@ -84,7 +84,8 @@ debería mostrar un número de versión.
 
 ### 2. Instalar R
 
-Si ya usas R o RStudio, ya lo tienes. Si no, descárgalo de <https://cran.r-project.org/> e instálalo.
+Si ya usas R o RStudio, ya lo tienes. Si no, descárgalo de <https://cran.r-project.org/> e instálalo. RLabGrader lo encuentra solo en las rutas habituales
+(en Windows, `C:\Program Files\R\R-x.y.z\bin`), sin configurar el PATH. Reinicia la app después de instalarlo.
 
 Luego abre R (o RStudio) y ejecuta una vez esta línea para instalar los paquetes más comunes
 (si un alumno usa otro, RLabGrader lo instala solo la primera vez que lo necesite):
